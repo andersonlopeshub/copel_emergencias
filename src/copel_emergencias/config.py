@@ -22,8 +22,17 @@ class Config:
         """Checkpoints dos streams (Auto Loader e leituras incrementais)."""
         return f"/Volumes/{self.catalog}/bronze/checkpoints"
 
+    @property
+    def tabela_qualidade(self) -> str:
+        """Histórico das verificações de qualidade de dados."""
+        return f"{self.catalog}.monitoramento.qualidade"
+
     def tabela(self, schema: str, nome: str) -> str:
         return f"{self.catalog}.{schema}.{nome}"
+
+    def nome_completo(self, schema_tabela: str) -> str:
+        """'silver.interrupcoes' -> '<catalog>.silver.interrupcoes'."""
+        return f"{self.catalog}.{schema_tabela}"
 
 
 def ler_config(descricao: str, argv: list[str] | None = None) -> Config:

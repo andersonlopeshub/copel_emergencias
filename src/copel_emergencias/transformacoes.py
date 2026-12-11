@@ -9,6 +9,17 @@ from pyspark.sql import functions as F
 
 FMT_API = "yyyy-MM-dd HH:mm:ss"  # formato de data/hora dos campos da API Copel
 
+# Fuso dos campos data_inicio e previsao_restabelecimento da API: UTC-6.
+# A API não informa o fuso. Verificado em 11/12/2026 com 7 snapshots (04h a 07h UTC):
+#  - a faixa_duracao publicada pela própria Copel só bate com a duração calculada
+#    assumindo UTC-6 (ex.: faixa 6h_12h = 6,0h a 12,0h; em UTC daria 12h a 18h);
+#  - a interrupção mais recente começa sempre ~6h "antes" da coleta em UTC, mesmo com
+#    o arquivo gerado segundos antes (cabeçalho Last-Modified).
+# Não é o horário de Brasília (UTC-3). A regra de qualidade "faixa_duracao_coerente"
+# (qualidade.py) confere isso a cada execução e alerta se a Copel mudar o fuso.
+# O campo atualizacao da contingência já vem com fuso explícito (+00:00).
+FUSO_API = "-06:00"
+
 
 def data_snapshot_do_arquivo(arquivo: Column) -> Column:
     """Momento da coleta (UTC) a partir do nome do arquivo: snapshot=YYYY-MM-DDTHH-MM-SS.json"""
@@ -16,6 +27,11 @@ def data_snapshot_do_arquivo(arquivo: Column) -> Column:
     return F.to_timestamp(
         F.regexp_replace(carimbo, r"^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})$", "$1 $2:$3:$4"),
         FMT_API)
+
+
+def horario_api_em_utc(coluna: Column) -> Column:
+    """Converte data/hora da API (texto em UTC-6, sem fuso) para timestamp UTC."""
+    return F.to_utc_timestamp(F.to_timestamp(coluna, FMT_API), FUSO_API)
 
 
 def apenas_ultimo_snapshot(lote: DataFrame) -> DataFrame:
@@ -65,8 +81,8 @@ def ocorrencias_limpas(bronze: DataFrame) -> DataFrame:
             o.tipo_evento.alias("tipo_evento"),
             o.eh_programada.alias("eh_programada"),
             o.faixa_duracao.alias("faixa_duracao"),
-            F.to_timestamp(o.data_inicio, FMT_API).alias("data_inicio"),
-            F.to_timestamp(o.previsao_restabelecimento, FMT_API).alias("previsao_restabelecimento"),
+            horario_api_em_utc(o.data_inicio).alias("data_inicio"),
+            horario_api_em_utc(o.previsao_restabelecimento).alias("previsao_restabelecimento"),
             o.status_equipe.alias("status_equipe"),
             o.tem_nds.alias("tem_nds"),
             o.qtd_consumidores.alias("qtd_consumidores"),
@@ -74,6 +90,24 @@ def ocorrencias_limpas(bronze: DataFrame) -> DataFrame:
             "data_snapshot",
             "_source_file",
         ))
+
+
+def regras_quarentena() -> dict[str, Column]:
+    """Linha inválida não entra na silver: vai para a quarentena com o motivo."""
+    return {
+        "id_ocorrencia_nulo": F.col("id_ocorrencia").isNull(),
+        "data_inicio_invalida": F.col("data_inicio").isNull(),
+        "consumidores_negativos": F.coalesce(F.col("qtd_consumidores"), F.lit(0)) < 0,
+    }
+
+
+def separar_quarentena(df: DataFrame) -> tuple[DataFrame, DataFrame]:
+    """Divide em (válidas, quarentena). A quarentena ganha a coluna motivo."""
+    motivos = F.concat_ws(",", *[F.when(cond, F.lit(nome)) for nome, cond in regras_quarentena().items()])
+    marcado = df.withColumn("motivo", motivos)
+    validas = marcado.filter(F.col("motivo") == "").drop("motivo")
+    quarentena = marcado.filter(F.col("motivo") != "")
+    return validas, quarentena
 
 
 def equipes_limpas(bronze: DataFrame) -> DataFrame:

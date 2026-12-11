@@ -17,6 +17,7 @@ from pyspark.sql import SparkSession
 
 from copel_emergencias.config import ler_config
 from copel_emergencias.log import obter_logger
+from copel_emergencias.qualidade import REGRAS_GOLD, avaliar, exigir_aprovacao, registrar
 
 log = obter_logger("gold")
 
@@ -171,12 +172,17 @@ def verificar(spark, catalog):
 
 def main(argv=None):
     cfg = ler_config("Camada gold COPEL", argv)
-
     spark = SparkSession.builder.getOrCreate()
+    spark.conf.set("spark.sql.session.timeZone", "UTC")
+
     criar_eventos(spark, cfg.catalog)
     criar_resumo_distrital(spark, cfg.catalog)
     criar_resumo_municipio(spark, cfg.catalog)
     verificar(spark, cfg.catalog)
+
+    resultados = avaliar(spark, REGRAS_GOLD, cfg.nome_completo)
+    registrar(spark, cfg.tabela_qualidade, "gold", resultados)
+    exigir_aprovacao(resultados)
 
 
 if __name__ == "__main__":

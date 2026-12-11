@@ -30,7 +30,7 @@ log = obter_logger("bronze")
 
 def preparar_catalogo(spark, cfg: Config) -> None:
     """Garante schemas e volumes do pipeline (o catálogo já precisa existir)."""
-    for schema in ("bronze", "silver", "gold"):
+    for schema in ("bronze", "silver", "gold", "monitoramento"):
         spark.sql(f"CREATE SCHEMA IF NOT EXISTS {cfg.catalog}.{schema}")
     for volume in ("landing", "checkpoints"):
         spark.sql(f"CREATE VOLUME IF NOT EXISTS {cfg.catalog}.bronze.{volume}")

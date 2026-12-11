@@ -22,12 +22,20 @@ from copel_emergencias.config import Config, ler_config
 from copel_emergencias.esquemas import VERSAO_SCHEMA
 from copel_emergencias.log import obter_logger
 from copel_emergencias.migracoes import PROPRIEDADE_VERSAO
+from copel_emergencias.qualidade import (
+    REGRAS_SILVER,
+    avaliar,
+    criar_tabela_resultados,
+    exigir_aprovacao,
+    registrar,
+)
 from copel_emergencias.transformacoes import (
     apenas_ultimo_snapshot,
     contingencia_limpa,
     equipes_limpas,
     ocorrencias_limpas,
     populacao_limpa,
+    separar_quarentena,
     ultima_versao,
 )
 
@@ -119,6 +127,15 @@ def criar_tabelas(spark, cfg: Config) -> None:
         COMMENT 'População e coordenadas dos municípios do Paraná (referência)'
         {PROPRIEDADES}
     """)
+
+    # Quarentena: mesmas colunas da silver.interrupcoes + motivo da rejeição
+    spark.sql(f"""
+        CREATE TABLE IF NOT EXISTS {cfg.tabela("silver", "interrupcoes_quarentena")}
+        COMMENT 'Linhas rejeitadas pelas regras de qualidade (não entram na silver.interrupcoes)'
+        {PROPRIEDADES}
+        AS SELECT *, CAST(NULL AS STRING) AS motivo FROM {cfg.tabela("silver", "interrupcoes")} WHERE false
+    """)
+    criar_tabela_resultados(spark, cfg.tabela_qualidade)
     log.info("Tabelas silver prontas")
 
 
@@ -141,7 +158,7 @@ def _snapshot_mais_novo(spark, tabela: str, lote: DataFrame) -> bool:
     return no_lote is not None and (na_tabela is None or no_lote >= na_tabela)
 
 
-def _estado_atual(cfg: Config, nome: str, limpar, chaves: list[str]):
+def _estado_atual(cfg: Config, nome: str, limpar, chaves: list[str], quarentena: bool = False):
     """foreachBatch de tabela de estado atual: aplica só a última foto da API."""
     tabela = cfg.tabela("silver", nome)
 
@@ -151,7 +168,11 @@ def _estado_atual(cfg: Config, nome: str, limpar, chaves: list[str]):
         if not _snapshot_mais_novo(spark, tabela, ultimo):
             log.info(f"silver.{nome}: lote sem snapshot novo, nada a fazer")
             return
-        estado = ultima_versao(limpar(ultimo), chaves)
+        limpo = limpar(ultimo)
+        if quarentena:
+            limpo, rejeitadas = separar_quarentena(limpo)
+            rejeitadas.write.mode("append").saveAsTable(f"{tabela}_quarentena")
+        estado = ultima_versao(limpo, chaves)
         _merge(spark, tabela, estado, chaves, apagar_faltantes=True)
         log.info(f"silver.{nome}: estado atualizado para o snapshot mais recente")
 
@@ -173,7 +194,8 @@ def processar(spark, cfg: Config) -> None:
     """Um stream incremental por tabela silver, lendo as tabelas bronze."""
     streams = {
         "interrupcoes": ("interrupcoes_raw",
-                         _estado_atual(cfg, "interrupcoes", ocorrencias_limpas, ["chave_detalhe"])),
+                         _estado_atual(cfg, "interrupcoes", ocorrencias_limpas, ["chave_detalhe"],
+                                       quarentena=True)),
         "equipes": ("interrupcoes_raw",
                     _estado_atual(cfg, "equipes", equipes_limpas, ["cod_equipe"])),
         "contingencia": ("contingencia_raw",
@@ -214,6 +236,10 @@ def main(argv=None):
     criar_tabelas(spark, cfg)
     processar(spark, cfg)
     verificar(spark, cfg)
+
+    resultados = avaliar(spark, REGRAS_SILVER, cfg.nome_completo)
+    registrar(spark, cfg.tabela_qualidade, "silver", resultados)
+    exigir_aprovacao(resultados)  # regra de severidade 'erro' violada -> a tarefa falha
 
 
 if __name__ == "__main__":

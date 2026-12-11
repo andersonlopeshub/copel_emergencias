@@ -55,7 +55,7 @@ def test_ocorrencias_limpas_uma_linha_por_localidade(spark):
     assert {r.bairro for r in limpo} == {"CENTRO", "VILA"}
     assert len({r.chave_detalhe for r in limpo}) == 2, "chave_detalhe distingue os bairros"
     inicio = T.ocorrencias_limpas(bronze).select(utc("data_inicio").alias("d")).first().d
-    assert inicio == "2026-12-11 00:30:00"
+    assert inicio == "2026-12-11 06:30:00", "data_inicio da API (UTC-6) convertida para UTC"
 
 
 def test_estado_atual_usa_so_o_ultimo_snapshot(spark):
