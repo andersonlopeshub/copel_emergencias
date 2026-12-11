@@ -8,24 +8,13 @@ Fluxo:
   3. <catalog>.bronze.eventos (1 linha por id_ocorrencia, Paraná como um todo)
 """
 
-import datetime
-import os
-
-import requests
 from pyspark.sql import SparkSession
 
+from copel_emergencias.api import extrair_para_landing
 from copel_emergencias.config import ler_config
 from copel_emergencias.log import obter_logger
 
 log = obter_logger("bronze")
-
-BASE_URL = "https://cdn.copel.com/aneel-informacoes"
-
-ENDPOINTS = {
-    "mapa_poligonos_data": "/api/portal/mapa_poligonos_data",  # ocorrências + equipes
-    "contingencia_copel": "/api/portal/contingencia_copel",  # estágio de contingência
-    "validador_populacao": "/api/portal/validador_populacao",  # municípios + população
-}
 
 
 def preparar_catalogo(spark, catalog):
@@ -34,24 +23,6 @@ def preparar_catalogo(spark, catalog):
         spark.sql(f"CREATE SCHEMA IF NOT EXISTS {catalog}.{schema}")
     for volume in ("landing", "checkpoints"):
         spark.sql(f"CREATE VOLUME IF NOT EXISTS {catalog}.bronze.{volume}")
-
-
-def extrair_para_landing(landing):
-    """Salva 1 snapshot JSON de cada endpoint no volume landing."""
-    agora = datetime.datetime.now()
-    snapshot = agora.strftime("%Y-%m-%dT%H-%M-%S")
-    headers = {"User-Agent": "Mozilla/5.0"}
-
-    for nome, rota in ENDPOINTS.items():
-        resp = requests.get(BASE_URL + rota, headers=headers, timeout=60)
-        resp.raise_for_status()
-        pasta = f"{landing}/fonte={nome}/ano={agora:%Y}/mes={agora:%m}/dia={agora:%d}"
-        destino = f"{pasta}/snapshot={snapshot}.json"
-        # Volumes do Unity Catalog são acessíveis como sistema de arquivos em /Volumes
-        os.makedirs(pasta, exist_ok=True)
-        with open(destino, "w", encoding="utf-8") as arquivo:
-            arquivo.write(resp.text)
-        log.info(f"{nome}: {resp.status_code} | {len(resp.content):,} bytes -> {destino}")
 
 
 def criar_tabelas_raw(spark, catalog, landing):

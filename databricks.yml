@@ -36,6 +36,11 @@ sync:
 variables:
   catalog:
     description: Catálogo do Unity Catalog com os schemas bronze, silver e gold
+  email_alertas:
+    # Sem valor padrão de propósito: e-mail pessoal não fica no repositório.
+    # dev: usa o e-mail de quem faz o deploy. prod: defina BUNDLE_VAR_email_alertas
+    # (variável de ambiente local ou secret do GitHub Actions).
+    description: E-mail que recebe alertas de falha e de execução lenta do job
 
 targets:
   dev:
@@ -46,6 +51,7 @@ targets:
     variables:
       # Catálogo próprio do dev: testes nunca alteram os dados de produção
       catalog: copel_dev
+      email_alertas: ${workspace.current_user.userName}
 
   prod:
     mode: production
