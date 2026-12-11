@@ -99,7 +99,9 @@ docs/                                  # dicionário de dados, operação e CI/C
   databricks auth login --host https://<seu-workspace>.cloud.databricks.com
   ```
 
-- [uv](https://docs.astral.sh/uv/), usado para gerar o wheel e rodar os testes.
+- [uv](https://docs.astral.sh/uv/), usado para gerar o wheel e rodar os testes. O
+  `.python-version` fixa o Python 3.12, porque o PySpark 3.5 dos testes não funciona no
+  Python 3.14.
 - Os catálogos `copel_dev` (dev) e `copel` (prod) precisam existir. Schemas, volumes e
   tabelas são criados pela própria tarefa bronze.
 
