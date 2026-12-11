@@ -12,9 +12,13 @@ As tabelas são recriadas a cada execução (CREATE OR REPLACE): o pipeline é
 idempotente e reflete sempre o último estado da silver.
 """
 
-import argparse
 
 from pyspark.sql import SparkSession
+
+from copel_emergencias.config import ler_config
+from copel_emergencias.log import obter_logger
+
+log = obter_logger("gold")
 
 
 def criar_eventos(spark, catalog):
@@ -56,7 +60,7 @@ def criar_eventos(spark, catalog):
         FROM detalhes
         GROUP BY id_ocorrencia
     """)
-    print(f"{catalog}.gold.eventos recriada.")
+    log.info(f"{catalog}.gold.eventos recriada.")
 
 
 def criar_resumo_distrital(spark, catalog):
@@ -106,7 +110,7 @@ def criar_resumo_distrital(spark, catalog):
         FULL OUTER JOIN equipes_por_distrital q      ON q.distrital  = coalesce(e.distrital, mu.distrital)
         ORDER BY consumidores_afetados DESC
     """)
-    print(f"{catalog}.gold.resumo_distrital recriada.")
+    log.info(f"{catalog}.gold.resumo_distrital recriada.")
 
 
 def criar_resumo_municipio(spark, catalog):
@@ -142,7 +146,7 @@ def criar_resumo_municipio(spark, catalog):
         LEFT JOIN {catalog}.silver.populacao p ON p.municipio = i.municipio
         ORDER BY consumidores_afetados DESC
     """)
-    print(f"{catalog}.gold.resumo_municipio recriada.")
+    log.info(f"{catalog}.gold.resumo_municipio recriada.")
 
 
 def verificar(spark, catalog):
@@ -165,16 +169,14 @@ def verificar(spark, catalog):
     """).show(vertical=True, truncate=False)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Camada gold COPEL")
-    parser.add_argument("--catalog", default="copel", help="Catálogo do Unity Catalog")
-    args = parser.parse_args()
+def main(argv=None):
+    cfg = ler_config("Camada gold COPEL", argv)
 
     spark = SparkSession.builder.getOrCreate()
-    criar_eventos(spark, args.catalog)
-    criar_resumo_distrital(spark, args.catalog)
-    criar_resumo_municipio(spark, args.catalog)
-    verificar(spark, args.catalog)
+    criar_eventos(spark, cfg.catalog)
+    criar_resumo_distrital(spark, cfg.catalog)
+    criar_resumo_municipio(spark, cfg.catalog)
+    verificar(spark, cfg.catalog)
 
 
 if __name__ == "__main__":

@@ -8,12 +8,16 @@ Fluxo:
   3. <catalog>.bronze.eventos (1 linha por id_ocorrencia, Paraná como um todo)
 """
 
-import argparse
 import datetime
 import os
 
 import requests
 from pyspark.sql import SparkSession
+
+from copel_emergencias.config import ler_config
+from copel_emergencias.log import obter_logger
+
+log = obter_logger("bronze")
 
 BASE_URL = "https://cdn.copel.com/aneel-informacoes"
 
@@ -47,7 +51,7 @@ def extrair_para_landing(landing):
         os.makedirs(pasta, exist_ok=True)
         with open(destino, "w", encoding="utf-8") as arquivo:
             arquivo.write(resp.text)
-        print(f"{nome}: {resp.status_code} | {len(resp.content):,} bytes -> {destino}")
+        log.info(f"{nome}: {resp.status_code} | {len(resp.content):,} bytes -> {destino}")
 
 
 def criar_tabelas_raw(spark, catalog, landing):
@@ -90,7 +94,7 @@ def criar_tabelas_raw(spark, catalog, landing):
           format => "json"
         ) AS r
     """)
-    print("Tabelas bronze *_raw recriadas.")
+    log.info("Tabelas bronze *_raw recriadas.")
 
 
 def criar_eventos(spark, catalog):
@@ -151,7 +155,7 @@ def criar_eventos(spark, catalog):
         GROUP BY id_ocorrencia
         ORDER BY data_inicio, id_ocorrencia
     """)
-    print(f"{catalog}.bronze.eventos recriada.")
+    log.info(f"{catalog}.bronze.eventos recriada.")
 
 
 def verificar(spark, catalog):
@@ -164,19 +168,15 @@ def verificar(spark, catalog):
     """).show(truncate=False)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Camada bronze COPEL")
-    parser.add_argument("--catalog", default="copel", help="Catálogo do Unity Catalog")
-    args = parser.parse_args()
-
+def main(argv=None):
+    cfg = ler_config("Camada bronze COPEL", argv)
     spark = SparkSession.builder.getOrCreate()
-    landing = f"/Volumes/{args.catalog}/bronze/landing/interrupcoes"
 
-    preparar_catalogo(spark, args.catalog)
-    extrair_para_landing(landing)
-    criar_tabelas_raw(spark, args.catalog, landing)
-    criar_eventos(spark, args.catalog)
-    verificar(spark, args.catalog)
+    preparar_catalogo(spark, cfg.catalog)
+    extrair_para_landing(cfg.landing)
+    criar_tabelas_raw(spark, cfg.catalog, cfg.landing)
+    criar_eventos(spark, cfg.catalog)
+    verificar(spark, cfg.catalog)
 
 
 if __name__ == "__main__":

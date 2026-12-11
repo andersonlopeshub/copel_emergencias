@@ -15,24 +15,27 @@ resources:
       tasks:
         - task_key: bronze
           environment_key: default
-          spark_python_task:
-            python_file: ../src/bronze/main.py
+          python_wheel_task:
+            package_name: copel_emergencias
+            entry_point: bronze
             parameters: ["--catalog", "${var.catalog}"]
 
         - task_key: silver
           depends_on:
             - task_key: bronze
           environment_key: default
-          spark_python_task:
-            python_file: ../src/silver/main.py
+          python_wheel_task:
+            package_name: copel_emergencias
+            entry_point: silver
             parameters: ["--catalog", "${var.catalog}"]
 
         - task_key: gold
           depends_on:
             - task_key: silver
           environment_key: default
-          spark_python_task:
-            python_file: ../src/gold/main.py
+          python_wheel_task:
+            package_name: copel_emergencias
+            entry_point: gold
             parameters: ["--catalog", "${var.catalog}"]
 
       environments:
@@ -40,3 +43,5 @@ resources:
           spec:
             # Mesma versão de ambiente serverless usada pelos notebooks originais
             environment_version: "6"
+            dependencies:
+              - ../dist/*.whl

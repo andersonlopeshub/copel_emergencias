@@ -30,6 +30,11 @@ id_ed25519*
 venv/
 __pycache__/
 *.pyc
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
 
 # Notebooks
 .ipynb_checkpoints/

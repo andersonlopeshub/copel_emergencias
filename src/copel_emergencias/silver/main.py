@@ -15,14 +15,18 @@ tabelas silver limpas e tipadas com MERGE idempotente:
 O Auto Loader processa apenas arquivos novos (checkpoint): reexecutar não duplica.
 """
 
-import argparse
 
 from delta.tables import DeltaTable
 from pyspark.sql import SparkSession, Window
 from pyspark.sql import functions as F
 from pyspark.sql.types import IntegerType, StructType
 
+from copel_emergencias.config import ler_config
+from copel_emergencias.log import obter_logger
+
 FMT = "yyyy-MM-dd HH:mm:ss"  # formato de data/hora na API Copel
+
+log = obter_logger("silver")
 
 
 def criar_tabelas(spark, catalog):
@@ -102,7 +106,7 @@ def criar_tabelas(spark, catalog):
           _source_file               STRING
         )
     """)
-    print("Tabelas silver prontas.")
+    log.info("Tabelas silver prontas.")
 
 
 def schema_bronze(spark, tabela, campos):
@@ -275,7 +279,7 @@ def processar(spark, catalog):
     for nome, consulta in consultas.items():
         consulta.awaitTermination()
         linhas = (consulta.lastProgress or {}).get("numInputRows")
-        print(f"silver_{nome}: encerrado | snapshots lidos -> {linhas}")
+        log.info(f"silver_{nome}: encerrado | snapshots lidos -> {linhas}")
 
 
 def verificar(spark, catalog):
@@ -292,15 +296,13 @@ def verificar(spark, catalog):
     """).show(truncate=False)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Camada silver COPEL")
-    parser.add_argument("--catalog", default="copel", help="Catálogo do Unity Catalog")
-    args = parser.parse_args()
+def main(argv=None):
+    cfg = ler_config("Camada silver COPEL", argv)
 
     spark = SparkSession.builder.getOrCreate()
-    criar_tabelas(spark, args.catalog)
-    processar(spark, args.catalog)
-    verificar(spark, args.catalog)
+    criar_tabelas(spark, cfg.catalog)
+    processar(spark, cfg.catalog)
+    verificar(spark, cfg.catalog)
 
 
 if __name__ == "__main__":
