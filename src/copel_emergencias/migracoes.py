@@ -1,7 +1,7 @@
 """Migração automática das tabelas criadas pelos notebooks originais (layout v1).
 
 Nada é apagado: cada tabela antiga, sem a propriedade copel.versao_schema da versão
-atual, é renomeada para <nome>_v1_backup e recriada no layout novo a partir do
+atual, é renomeada para <nome>_v<versão antiga>_backup (v1 = notebooks originais) e recriada no layout novo a partir do
 landing (que guarda todos os snapshots brutos). Rodar de novo não faz nada.
 """
 
@@ -25,6 +25,12 @@ TABELAS_VERSIONADAS = [
     ("silver", "equipes"),
     ("silver", "contingencia"),
     ("silver", "populacao"),
+    # Gold: passou de CREATE OR REPLACE para definição fixa + INSERT OVERWRITE
+    ("gold", "eventos"),
+    ("gold", "resumo_distrital"),
+    ("gold", "resumo_municipio"),
+    ("gold", "historico_eventos"),
+    ("gold", "indicadores_diarios"),
 ]
 
 
@@ -40,11 +46,13 @@ def migrar(spark, cfg: Config) -> list[str]:
         tabela = cfg.tabela(schema, nome)
         if not spark.catalog.tableExists(tabela):
             continue
-        if versao_da_tabela(spark, tabela) == VERSAO_SCHEMA:
+        versao = versao_da_tabela(spark, tabela)
+        if versao == VERSAO_SCHEMA:
             continue
-        backup = cfg.tabela(schema, f"{nome}_v1_backup")
+        # Tabela sem a propriedade = layout v1 (criada pelos notebooks originais)
+        backup = cfg.tabela(schema, f"{nome}_v{versao or 1}_backup")
         if spark.catalog.tableExists(backup):
-            backup = cfg.tabela(schema, f"{nome}_v1_backup_{datetime.now(UTC):%Y%m%d%H%M%S}")
+            backup = f"{backup}_{datetime.now(UTC):%Y%m%d%H%M%S}"
         spark.sql(f"ALTER TABLE {tabela} RENAME TO {backup}")
         log.warning(f"Tabela no layout antigo preservada: {tabela} -> {backup}")
         backups.append(backup)

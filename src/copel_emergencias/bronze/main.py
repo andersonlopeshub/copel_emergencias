@@ -21,6 +21,7 @@ from copel_emergencias.esquemas import (
     ddl_bronze,
     schema_leitura,
 )
+from copel_emergencias.governanca import aplicar_tags, descrever_schemas
 from copel_emergencias.log import obter_logger
 from copel_emergencias.migracoes import PROPRIEDADE_VERSAO, migrar
 from copel_emergencias.transformacoes import data_snapshot_do_arquivo
@@ -34,6 +35,7 @@ def preparar_catalogo(spark, cfg: Config) -> None:
         spark.sql(f"CREATE SCHEMA IF NOT EXISTS {cfg.catalog}.{schema}")
     for volume in ("landing", "checkpoints"):
         spark.sql(f"CREATE VOLUME IF NOT EXISTS {cfg.catalog}.bronze.{volume}")
+    descrever_schemas(spark, cfg.catalog)
 
 
 def criar_tabelas(spark, cfg: Config) -> None:
@@ -49,6 +51,7 @@ def criar_tabelas(spark, cfg: Config) -> None:
               'delta.appendOnly' = 'true'
             )
         """)
+        aplicar_tags(spark, cfg.tabela("bronze", tabela), "bronze")
 
 
 def ingerir(spark, cfg: Config) -> None:
@@ -69,7 +72,7 @@ def ingerir(spark, cfg: Config) -> None:
                   .withColumn("_ingested_at", F.current_timestamp())
                   .select(*colunas_bronze(schema_json)))
         consultas.append((tabela, linhas.writeStream
-                          .option("checkpointLocation", f"{cfg.checkpoints}/v2/bronze/{tabela}")
+                          .option("checkpointLocation", cfg.checkpoint("bronze", tabela, VERSAO_SCHEMA))
                           .trigger(availableNow=True)   # lê o que há de novo e encerra
                           .queryName(f"bronze_{tabela}")
                           .toTable(cfg.tabela("bronze", tabela))))

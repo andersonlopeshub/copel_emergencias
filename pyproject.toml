@@ -14,6 +14,7 @@ dependencies = [
 bronze = "copel_emergencias.bronze.main:main"
 silver = "copel_emergencias.silver.main:main"
 gold = "copel_emergencias.gold.main:main"
+manutencao = "copel_emergencias.manutencao.main:main"
 
 [dependency-groups]
 dev = [
@@ -38,6 +39,8 @@ addopts = "-ra"
 line-length = 110
 target-version = "py311"
 src = ["src", "tests"]
+# Notebooks usam globais do Databricks (spark, display, dbutils) e células %sql
+extend-exclude = ["notebooks"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

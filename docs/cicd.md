@@ -31,7 +31,7 @@ Rode no SQL Editor, como dono do catálogo, trocando `<APPLICATION_ID>` pelo App
 ```sql
 -- Ler e gravar as tabelas e volumes do pipeline
 GRANT USE CATALOG, USE SCHEMA, CREATE SCHEMA, CREATE TABLE, CREATE VOLUME,
-      SELECT, MODIFY, READ VOLUME, WRITE VOLUME
+      SELECT, MODIFY, READ VOLUME, WRITE VOLUME, APPLY TAG
 ON CATALOG copel TO `<APPLICATION_ID>`;
 
 -- Necessário só no primeiro deploy: a migração renomeia as tabelas antigas para *_v1_backup.

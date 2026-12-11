@@ -20,6 +20,7 @@ from pyspark.sql import functions as F
 
 from copel_emergencias.config import Config, ler_config
 from copel_emergencias.esquemas import VERSAO_SCHEMA
+from copel_emergencias.governanca import aplicar_tags
 from copel_emergencias.log import obter_logger
 from copel_emergencias.migracoes import PROPRIEDADE_VERSAO
 from copel_emergencias.qualidade import (
@@ -190,6 +191,10 @@ def criar_tabelas(spark, cfg: Config) -> None:
         AS SELECT *, CAST(NULL AS STRING) AS motivo FROM {cfg.tabela("silver", "interrupcoes")} WHERE false
     """)
     criar_tabela_resultados(spark, cfg.tabela_qualidade)
+    for nome in ("interrupcoes", "equipes", "contingencia", "populacao", "snapshots",
+                 "interrupcoes_historico", "interrupcoes_quarentena"):
+        aplicar_tags(spark, cfg.tabela("silver", nome), "silver")
+    aplicar_tags(spark, cfg.tabela_qualidade, "monitoramento")
     log.info("Tabelas silver prontas")
 
 
@@ -311,7 +316,7 @@ def processar(spark, cfg: Config) -> None:
         consultas.append((nome, spark.readStream.table(cfg.tabela("bronze", origem))
                           .writeStream
                           .foreachBatch(funcao)
-                          .option("checkpointLocation", f"{cfg.checkpoints}/v2/silver/{nome}")
+                          .option("checkpointLocation", cfg.checkpoint("silver", nome, VERSAO_SCHEMA))
                           .trigger(availableNow=True)
                           .queryName(f"silver_{nome}")
                           .start()))

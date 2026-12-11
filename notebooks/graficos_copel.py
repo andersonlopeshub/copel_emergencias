@@ -22,13 +22,13 @@
 
 # COMMAND ----------
 
-# MAGIC %pip install -q "plotly>=5.24" "pandas>=2.0"
+# MAGIC %pip install -q "plotly>=5.24"
 
 # COMMAND ----------
 
-dbutils.library.restartPython()
-
-# COMMAND ----------
+# Sem dbutils.library.restartPython(): o plotly ainda não foi importado neste processo
+# (o pandas já vem no ambiente). No serverless, reiniciar o Python logo após o %pip
+# deixa a sessão `spark` sem inicializar quando o notebook roda como job.
 
 import pandas as pd
 import plotly.express as px
@@ -249,6 +249,36 @@ else:
                                                                   line=dict(color="#ffffff", width=2)))
     fig.update_layout(hovermode="x unified", height=420)
     fig.show()
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## Histórico: duração real das interrupções
+# MAGIC
+# MAGIC O fim de cada interrupção é a coleta em que ela sumiu da API (a Copel não publica o fim).
+# MAGIC As médias usam só eventos encerrados com fim conhecido em até 30 minutos.
+
+# COMMAND ----------
+
+diario = (spark.table(f"{catalog}.gold.indicadores_diarios")
+          .groupBy("dia").sum("eventos").withColumnRenamed("sum(eventos)", "eventos")
+          .orderBy("dia").toPandas())
+fig = px.line(diario, x="dia", y="eventos", markers=True,
+              title="Eventos por dia de início (horário de Brasília)",
+              labels={"dia": "Dia", "eventos": "Eventos"})
+fig.update_traces(line=dict(color=AZUL, width=2), marker=dict(size=8, color=AZUL, line=dict(color="#ffffff", width=2)))
+fig.update_layout(hovermode="x unified", height=380)
+fig.show()
+
+# COMMAND ----------
+
+historico = tabela("gold.historico_eventos")
+encerrados = historico[historico["encerrada"] & (historico["precisao_fim_min"] <= 30)]
+duracao = (encerrados.groupby("distrital", dropna=False)["duracao_h"].mean().round(1)
+           .reset_index().rename(columns={"duracao_h": "duracao_media_h"}))
+barras_horizontais(duracao, "duracao_media_h", "distrital",
+                   f"Duração média real das interrupções encerradas por distrital (h) · {filtro}",
+                   "Duração média (h)").show()
 
 # COMMAND ----------
 

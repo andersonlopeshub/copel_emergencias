@@ -22,6 +22,10 @@ class Config:
         """Checkpoints dos streams (Auto Loader e leituras incrementais)."""
         return f"/Volumes/{self.catalog}/bronze/checkpoints"
 
+    def checkpoint(self, camada: str, nome: str, versao: str) -> str:
+        """Checkpoint de um stream. A pasta muda com a versão do schema: uma migração recomeça do zero."""
+        return f"{self.checkpoints}/v{versao}/{camada}/{nome}"
+
     @property
     def tabela_qualidade(self) -> str:
         """Histórico das verificações de qualidade de dados."""

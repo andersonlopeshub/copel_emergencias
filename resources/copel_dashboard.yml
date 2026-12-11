@@ -1,0 +1,11 @@
+# Dashboard AI/BI publicado junto com o pipeline.
+# As consultas usam schema.tabela; o catálogo vem do target (copel_dev ou copel).
+resources:
+  dashboards:
+    copel_interrupcoes:
+      display_name: "COPEL: interrupções de energia no Paraná"
+      file_path: ../src/dashboards/copel_interrupcoes.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      dataset_catalog: ${var.catalog}
+      # Quem abre o painel consulta com as próprias permissões no Unity Catalog
+      embed_credentials: false

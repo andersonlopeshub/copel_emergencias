@@ -1,0 +1,54 @@
+# Alertas SQL: avisam por e-mail mesmo quando o job nem chega a rodar.
+resources:
+  alerts:
+    # Detecta pipeline parado (agendamento pausado, job quebrado, API fora do ar).
+    copel_dados_desatualizados:
+      display_name: "COPEL: dados desatualizados"
+      warehouse_id: ${var.warehouse_id}
+      query_text: |
+        SELECT round((unix_timestamp(current_timestamp()) - unix_timestamp(max(data_snapshot))) / 60) AS minutos_sem_coleta
+        FROM ${var.catalog}.silver.snapshots
+      custom_summary: "Pipeline COPEL sem coleta nova há mais de 60 minutos"
+      evaluation:
+        source:
+          name: minutos_sem_coleta
+          display: minutos_sem_coleta
+        comparison_operator: GREATER_THAN
+        threshold:
+          value:
+            double_value: 60
+        notification:
+          notify_on_ok: true
+          retrigger_seconds: 21600   # se continuar parado, lembra a cada 6h
+          subscriptions:
+            - user_email: ${var.email_alertas}
+      schedule:
+        quartz_cron_schedule: "0 0 * * * ?"   # de hora em hora
+        timezone_id: America/Sao_Paulo
+        pause_status: ${var.pausa_alertas}
+
+    # Resumo diário das regras de qualidade de severidade "alerta" que falharam.
+    # (Regras de severidade "erro" já falham o job e disparam o e-mail do próprio job.)
+    copel_qualidade_alertas:
+      display_name: "COPEL: alertas de qualidade de dados (24h)"
+      warehouse_id: ${var.warehouse_id}
+      query_text: |
+        SELECT count(DISTINCT regra) AS regras_com_alerta
+        FROM ${var.catalog}.monitoramento.qualidade
+        WHERE NOT aprovada AND executado_em >= current_timestamp() - INTERVAL 24 HOURS
+      custom_summary: "Regras de qualidade com alerta nas últimas 24h: ver monitoramento.qualidade"
+      evaluation:
+        source:
+          name: regras_com_alerta
+          display: regras_com_alerta
+        comparison_operator: GREATER_THAN
+        threshold:
+          value:
+            double_value: 0
+        notification:
+          subscriptions:
+            - user_email: ${var.email_alertas}
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"   # todo dia às 08:00
+        timezone_id: America/Sao_Paulo
+        pause_status: ${var.pausa_alertas}

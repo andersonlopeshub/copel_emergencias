@@ -1,0 +1,28 @@
+# Manutenção semanal: retenção do volume landing (o conteúdo já está na bronze).
+resources:
+  jobs:
+    copel_manutencao:
+      name: copel_manutencao
+      description: Apaga do landing os snapshots JSON com mais de 90 dias, já ingeridos na bronze.
+      max_concurrent_runs: 1
+      schedule:
+        quartz_cron_expression: "0 0 3 ? * SUN"   # domingo, 03:00
+        timezone_id: America/Sao_Paulo
+        pause_status: UNPAUSED
+      email_notifications:
+        on_failure:
+          - ${var.email_alertas}
+      tasks:
+        - task_key: retencao_landing
+          environment_key: default
+          python_wheel_task:
+            package_name: copel_emergencias
+            entry_point: manutencao
+            parameters: ["--catalog", "${var.catalog}", "--dias-retencao", "90"]
+          timeout_seconds: 1800
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "6"
+            dependencies:
+              - ../dist/*.whl

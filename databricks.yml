@@ -41,6 +41,13 @@ variables:
     # dev: usa o e-mail de quem faz o deploy. prod: defina BUNDLE_VAR_email_alertas
     # (variável de ambiente local ou secret do GitHub Actions).
     description: E-mail que recebe alertas de falha e de execução lenta do job
+  warehouse_id:
+    description: SQL warehouse usado pelos alertas e pelo dashboard (procurado pelo nome)
+    lookup:
+      warehouse: Serverless Starter Warehouse
+  pausa_alertas:
+    description: PAUSED no dev (os dados de dev não são atualizados de forma contínua)
+    default: UNPAUSED
   service_principal:
     # Application ID da service principal que executa o job em produção.
     # Definido por BUNDLE_VAR_service_principal (secret/variável do GitHub Actions).
@@ -57,6 +64,7 @@ targets:
       # Catálogo próprio do dev: testes nunca alteram os dados de produção
       catalog: copel_dev
       email_alertas: ${workspace.current_user.userName}
+      pausa_alertas: PAUSED
 
   prod:
     # Produção: implantada só pelo GitHub Actions (deploy-prod.yml) ao entrar na main,

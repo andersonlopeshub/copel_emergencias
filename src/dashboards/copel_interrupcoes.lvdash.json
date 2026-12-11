@@ -1,0 +1,807 @@
+{
+  "datasets": [
+    {
+      "name": "ds_agora",
+      "displayName": "Agora: indicadores",
+      "queryLines": [
+        "SELECT\n",
+        "  (SELECT count(*) FROM gold.eventos)                                  AS eventos,\n",
+        "  (SELECT coalesce(sum(qtd_consumidores), 0) FROM gold.eventos)        AS consumidores,\n",
+        "  (SELECT count(*) FROM gold.resumo_municipio)                         AS municipios,\n",
+        "  (SELECT coalesce(sum(equipes), 0) FROM gold.resumo_distrital)        AS equipes,\n",
+        "  (SELECT max_by(percentual, data_snapshot) FROM silver.contingencia)  AS contingencia_percentual,\n",
+        "  (SELECT round((unix_timestamp(current_timestamp()) - unix_timestamp(max(data_snapshot))) / 60)\n",
+        "     FROM silver.snapshots)                                            AS minutos_sem_coleta\n"
+      ]
+    },
+    {
+      "name": "ds_distrital",
+      "displayName": "Agora: por distrital",
+      "queryLines": [
+        "SELECT distrital, consumidores_afetados, equipes, eventos, duracao_media_h\n",
+        "FROM gold.resumo_distrital\n"
+      ]
+    },
+    {
+      "name": "ds_municipios",
+      "displayName": "Agora: municípios mais atingidos",
+      "queryLines": [
+        "SELECT municipio, consumidores_afetados, eventos\n",
+        "FROM gold.resumo_municipio\n",
+        "ORDER BY consumidores_afetados DESC\n",
+        "LIMIT 15\n"
+      ]
+    },
+    {
+      "name": "ds_diario",
+      "displayName": "Histórico: eventos por dia",
+      "queryLines": [
+        "SELECT dia, sum(eventos) AS eventos, sum(consumidores_afetados) AS consumidores_afetados\n",
+        "FROM gold.indicadores_diarios\n",
+        "GROUP BY dia\n"
+      ]
+    },
+    {
+      "name": "ds_duracao",
+      "displayName": "Histórico: duração real por distrital",
+      "queryLines": [
+        "SELECT distrital, round(avg(duracao_h), 1) AS duracao_media_h, count(*) AS eventos_encerrados\n",
+        "FROM gold.historico_eventos\n",
+        "WHERE encerrada AND precisao_fim_min <= 30\n",
+        "GROUP BY distrital\n"
+      ]
+    },
+    {
+      "name": "ds_contingencia",
+      "displayName": "Histórico: estágio de contingência",
+      "queryLines": [
+        "SELECT from_utc_timestamp(data_snapshot, 'America/Sao_Paulo') AS coleta_brasilia, percentual, upper(nivel) AS nivel\n",
+        "FROM silver.contingencia\n"
+      ]
+    },
+    {
+      "name": "ds_qualidade",
+      "displayName": "Qualidade: regras nos últimos 7 dias",
+      "queryLines": [
+        "SELECT regra, severidade, count_if(NOT aprovada) AS reprovacoes, count(*) AS verificacoes\n",
+        "FROM monitoramento.qualidade\n",
+        "WHERE executado_em >= current_timestamp() - INTERVAL 7 DAYS\n",
+        "GROUP BY regra, severidade\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "agora",
+      "displayName": "Agora",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "t_agora",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Interrupções de energia da Copel no Paraná: agora",
+                "Última coleta da API pública da Copel (atualiza a cada 15 min). Consumidores = unidades consumidoras afetadas."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "k_eventos",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_agora",
+                  "fields": [
+                    {
+                      "name": "eventos",
+                      "expression": "`eventos`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "eventos",
+                  "displayName": "Eventos em andamento"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Eventos em andamento"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "k_consumidores",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_agora",
+                  "fields": [
+                    {
+                      "name": "consumidores",
+                      "expression": "`consumidores`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "consumidores",
+                  "displayName": "Consumidores afetados"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Consumidores afetados"
+              }
+            }
+          },
+          "position": {
+            "x": 1,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "k_municipios",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_agora",
+                  "fields": [
+                    {
+                      "name": "municipios",
+                      "expression": "`municipios`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "municipios",
+                  "displayName": "Municípios atingidos"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Municípios atingidos"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "k_equipes",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_agora",
+                  "fields": [
+                    {
+                      "name": "equipes",
+                      "expression": "`equipes`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "equipes",
+                  "displayName": "Equipes alocadas"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Equipes alocadas"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "k_contingencia",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_agora",
+                  "fields": [
+                    {
+                      "name": "contingencia_percentual",
+                      "expression": "`contingencia_percentual`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "contingencia_percentual",
+                  "displayName": "Contingência (% do estágio)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Contingência (% do estágio)",
+                "showDescription": true,
+                "description": "Painel de contingência da Copel (estado todo); não bate com o mapa de interrupções"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "k_frescor",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_agora",
+                  "fields": [
+                    {
+                      "name": "minutos_sem_coleta",
+                      "expression": "`minutos_sem_coleta`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "minutos_sem_coleta",
+                  "displayName": "Minutos desde a última coleta"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Minutos desde a última coleta"
+              }
+            }
+          },
+          "position": {
+            "x": 5,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "b_distrital_consumidores",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_distrital",
+                  "fields": [
+                    {
+                      "name": "distrital",
+                      "expression": "`distrital`"
+                    },
+                    {
+                      "name": "consumidores_afetados",
+                      "expression": "`consumidores_afetados`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "consumidores_afetados",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Consumidores afetados"
+                },
+                "y": {
+                  "fieldName": "distrital",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Distrital"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Consumidores afetados por distrital"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "b_distrital_equipes",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_distrital",
+                  "fields": [
+                    {
+                      "name": "distrital",
+                      "expression": "`distrital`"
+                    },
+                    {
+                      "name": "equipes",
+                      "expression": "`equipes`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "equipes",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Equipes"
+                },
+                "y": {
+                  "fieldName": "distrital",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Distrital"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Equipes de emergência alocadas por distrital"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 5,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "b_municipios",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_municipios",
+                  "fields": [
+                    {
+                      "name": "municipio",
+                      "expression": "`municipio`"
+                    },
+                    {
+                      "name": "consumidores_afetados",
+                      "expression": "`consumidores_afetados`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "consumidores_afetados",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Consumidores afetados"
+                },
+                "y": {
+                  "fieldName": "municipio",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Município"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "15 municípios com mais consumidores afetados"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 6,
+            "height": 8
+          }
+        }
+      ]
+    },
+    {
+      "name": "historico",
+      "displayName": "Histórico",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "t_historico",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Histórico",
+                "Duração real estimada: o fim é a coleta em que a interrupção sumiu da API. Médias só com eventos cujo fim é conhecido com precisão de até 30 min."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "l_eventos_dia",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_diario",
+                  "fields": [
+                    {
+                      "name": "dia",
+                      "expression": "`dia`"
+                    },
+                    {
+                      "name": "eventos",
+                      "expression": "`eventos`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "dia",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Dia"
+                },
+                "y": {
+                  "fieldName": "eventos",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Eventos"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Eventos por dia de início (Brasília)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "b_duracao",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_duracao",
+                  "fields": [
+                    {
+                      "name": "distrital",
+                      "expression": "`distrital`"
+                    },
+                    {
+                      "name": "duracao_media_h",
+                      "expression": "`duracao_media_h`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "duracao_media_h",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Horas"
+                },
+                "y": {
+                  "fieldName": "distrital",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Distrital"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Duração média real das interrupções por distrital (h)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "l_contingencia",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_contingencia",
+                  "fields": [
+                    {
+                      "name": "coleta_brasilia",
+                      "expression": "`coleta_brasilia`"
+                    },
+                    {
+                      "name": "percentual",
+                      "expression": "`percentual`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "coleta_brasilia",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Coleta (Brasília)"
+                },
+                "y": {
+                  "fieldName": "percentual",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "% do estágio"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Percentual do estágio de contingência por coleta"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 8,
+            "width": 3,
+            "height": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "qualidade",
+      "displayName": "Qualidade dos dados",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "t_qualidade",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Qualidade dos dados",
+                "Regras verificadas a cada execução do pipeline (tabela monitoramento.qualidade). Severidade erro falha o job; alerta só registra."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "k_frescor_q",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_agora",
+                  "fields": [
+                    {
+                      "name": "minutos_sem_coleta",
+                      "expression": "`minutos_sem_coleta`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "minutos_sem_coleta",
+                  "displayName": "Minutos desde a última coleta"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Minutos desde a última coleta"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "b_reprovacoes",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_qualidade",
+                  "fields": [
+                    {
+                      "name": "regra",
+                      "expression": "`regra`"
+                    },
+                    {
+                      "name": "reprovacoes",
+                      "expression": "`reprovacoes`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "reprovacoes",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Reprovações"
+                },
+                "y": {
+                  "fieldName": "regra",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Regra"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Reprovações por regra nos últimos 7 dias"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 7
+          }
+        }
+      ]
+    }
+  ]
+}
