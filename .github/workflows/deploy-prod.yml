@@ -1,0 +1,46 @@
+# Entrega contínua: código que entra na main é testado e implantado em produção.
+# Autentica como a service principal (OAuth M2M); nenhuma credencial fica no repositório.
+name: Deploy prod
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:          # permite reimplantar manualmente pela aba Actions
+
+permissions:
+  contents: read
+
+# Um deploy por vez; um novo push na main espera o anterior terminar
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  deploy:
+    name: Deploy no Databricks (prod)
+    runs-on: ubuntu-latest
+    needs: ci
+    # Ambiente "production" do GitHub: permite exigir aprovação manual antes do deploy
+    environment: production
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      BUNDLE_VAR_service_principal: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      BUNDLE_VAR_email_alertas: ${{ secrets.EMAIL_ALERTAS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: databricks/setup-cli@main
+
+      - uses: astral-sh/setup-uv@v5   # o bundle constrói o wheel com uv
+
+      - name: databricks bundle deploy
+        run: databricks bundle deploy -t prod
+
+      - name: Resumo do deploy
+        run: databricks bundle summary -t prod >> "$GITHUB_STEP_SUMMARY"

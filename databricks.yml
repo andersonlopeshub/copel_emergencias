@@ -41,6 +41,11 @@ variables:
     # dev: usa o e-mail de quem faz o deploy. prod: defina BUNDLE_VAR_email_alertas
     # (variável de ambiente local ou secret do GitHub Actions).
     description: E-mail que recebe alertas de falha e de execução lenta do job
+  service_principal:
+    # Application ID da service principal que executa o job em produção.
+    # Definido por BUNDLE_VAR_service_principal (secret/variável do GitHub Actions).
+    description: Application ID da service principal de produção
+    default: ""
 
 targets:
   dev:
@@ -54,12 +59,20 @@ targets:
       email_alertas: ${workspace.current_user.userName}
 
   prod:
+    # Produção: implantada só pelo GitHub Actions (deploy-prod.yml) ao entrar na main,
+    # autenticado como a service principal. Ver docs/cicd.md.
     mode: production
     variables:
       catalog: copel
+    # O job roda com a service principal, não com uma conta pessoal: não para se
+    # alguém trocar a senha ou sair do projeto
+    run_as:
+      service_principal_name: ${var.service_principal}
     workspace:
-      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
-    # Acesso restrito: só quem fez o deploy gerencia e vê o job
+      root_path: /Workspace/Users/${var.service_principal}/.bundle/${bundle.name}/${bundle.target}
+    # Acesso restrito: a service principal gerencia; administradores do workspace acompanham
     permissions:
-      - user_name: ${workspace.current_user.userName}
+      - service_principal_name: ${var.service_principal}
+        level: CAN_MANAGE
+      - group_name: admins
         level: CAN_MANAGE
