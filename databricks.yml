@@ -1,0 +1,37 @@
+# Databricks Asset Bundle do projeto copel_emergencias.
+# Pipeline medallion das interrupções de energia da Copel (Paraná):
+#   bronze (API -> landing -> *_raw + eventos) -> silver (Auto Loader + MERGE) -> gold (agregações)
+#
+# Uso:
+#   databricks auth login --host https://<seu-workspace>.cloud.databricks.com
+#   databricks bundle validate
+#   databricks bundle deploy  -t dev
+#   databricks bundle run copel_emergencias -t dev
+
+bundle:
+  name: copel_emergencias
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Catálogo do Unity Catalog com os schemas bronze, silver e gold
+    default: copel
+
+targets:
+  dev:
+    # Modo desenvolvimento: prefixa o nome do job com [dev <usuário>] e pausa o agendamento
+    mode: development
+    default: true
+    # workspace:
+    #   host: https://<seu-workspace>.cloud.databricks.com
+
+  prod:
+    mode: production
+    workspace:
+      # host: https://<seu-workspace>.cloud.databricks.com
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    permissions:
+      - user_name: ${workspace.current_user.userName}
+        level: CAN_MANAGE

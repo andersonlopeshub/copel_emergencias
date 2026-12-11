@@ -1,0 +1,42 @@
+# Job do pipeline COPEL: bronze -> silver -> gold, em compute serverless.
+resources:
+  jobs:
+    copel_emergencias:
+      name: copel_emergencias
+      description: Ingestão das interrupções de energia da Copel (Paraná) nas camadas bronze, silver e gold.
+      max_concurrent_runs: 1
+
+      # Coleta um snapshot da API a cada 15 minutos (pausado automaticamente no target dev)
+      schedule:
+        quartz_cron_expression: "0 0/15 * * * ?"
+        timezone_id: America/Sao_Paulo
+        pause_status: UNPAUSED
+
+      tasks:
+        - task_key: bronze
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/bronze/main.py
+            parameters: ["--catalog", "${var.catalog}"]
+
+        - task_key: silver
+          depends_on:
+            - task_key: bronze
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/silver/main.py
+            parameters: ["--catalog", "${var.catalog}"]
+
+        - task_key: gold
+          depends_on:
+            - task_key: silver
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/gold/main.py
+            parameters: ["--catalog", "${var.catalog}"]
+
+      environments:
+        - environment_key: default
+          spec:
+            # Mesma versão de ambiente serverless usada pelos notebooks originais
+            environment_version: "6"
