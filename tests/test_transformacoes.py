@@ -22,9 +22,9 @@ def utc(coluna):
     return F.date_format(coluna, "yyyy-MM-dd HH:mm:ss")
 
 
-def ocorrencia(id_, bairro, consumidores=10, inicio="2026-12-11 00:30:00"):
+def ocorrencia(id_, bairro, consumidores=10, inicio="2026-12-11 00:30:00", lat=-23.3):
     return {"id_ocorrencia": id_, "numero_sequencial": id_, "distrital": "DNRT", "bsc": "BSC1",
-            "municipio": "LONDRINA", "bairro": bairro, "latitude": -23.3, "longitude": -51.1,
+            "municipio": "LONDRINA", "bairro": bairro, "latitude": lat, "longitude": -51.1,
             "tipo_principal": "EMERGENCIA", "tipo_interrupcao": "NAO_PROGRAMADA",
             "tipo_evento": "EMERGENCIA", "eh_programada": False, "faixa_duracao": "6h_12h",
             "data_inicio": inicio, "previsao_restabelecimento": None, "status_equipe": "Designada",
@@ -56,6 +56,34 @@ def test_ocorrencias_limpas_uma_linha_por_localidade(spark):
     assert len({r.chave_detalhe for r in limpo}) == 2, "chave_detalhe distingue os bairros"
     inicio = T.ocorrencias_limpas(bronze).select(utc("data_inicio").alias("d")).first().d
     assert inicio == "2026-12-11 06:30:00", "data_inicio da API (UTC-6) convertida para UTC"
+
+
+def test_pontos_do_mesmo_bairro_sao_somados(spark):
+    # A API publica 1 linha por ponto: 2 pontos no mesmo bairro = 1 localidade
+    bronze = bronze_mapa(spark, [(SNAP_1, [ocorrencia("A", "RURAL", 4, lat=-22.90),
+                                           ocorrencia("A", "RURAL", 14, lat=-22.94)], [])])
+    linha = T.ocorrencias_limpas(bronze).collect()
+
+    assert len(linha) == 1
+    assert linha[0].qtd_consumidores == 18 and linha[0].qtd_pontos == 2
+    assert linha[0].latitude == -22.92, "centróide dos pontos"
+
+
+def test_ponto_repetido_pela_api_conta_uma_vez(spark):
+    # Falha da API (11/12/2026 07:49): mesma linha duas vezes, só data_inicio difere em 1s
+    bronze = bronze_mapa(spark, [(SNAP_1, [ocorrencia("A", "RURAL", 3, "2026-12-10 13:43:16"),
+                                           ocorrencia("A", "RURAL", 3, "2026-12-10 13:43:17")], [])])
+    linha = T.ocorrencias_limpas(bronze).collect()
+
+    assert len(linha) == 1
+    assert linha[0].qtd_consumidores == 3 and linha[0].qtd_pontos == 1
+
+
+def test_chave_nao_muda_quando_a_copel_altera_o_inicio(spark):
+    bronze = bronze_mapa(spark, [(SNAP_1, [ocorrencia("A", "RURAL", inicio="2026-12-08 13:36:16")], []),
+                                 (SNAP_2, [ocorrencia("A", "RURAL", inicio="2026-12-09 11:14:18")], [])])
+    chaves = {r.chave_detalhe for r in T.ocorrencias_limpas(bronze).collect()}
+    assert len(chaves) == 1
 
 
 def test_estado_atual_usa_so_o_ultimo_snapshot(spark):

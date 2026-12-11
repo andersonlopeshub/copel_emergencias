@@ -109,6 +109,29 @@ REGRAS_SILVER = [
     Regra("snapshot_com_ocorrencias", "O último snapshot da API trouxe ocorrências",
           "bronze.interrupcoes_raw", "size(ocorrencias) = 0",
           filtro=ULTIMO_SNAPSHOT % "bronze.interrupcoes_raw", severidade="alerta"),
+    Regra("api_sem_pontos_repetidos",
+          "O último snapshot não repetiu pontos (falha da API, tratada na silver: só monitora)",
+          "bronze.interrupcoes_raw",
+          consulta="SELECT count(*) AS total, count(*) - count(DISTINCT concat_ws('|', o.id_ocorrencia, "
+                   "o.numero_sequencial, o.distrital, o.bsc, o.municipio, o.bairro, o.latitude, o.longitude, "
+                   "o.qtd_consumidores, o.status_equipe, o.equipe_id)) AS violadas "
+                   "FROM {bronze.interrupcoes_raw} LATERAL VIEW explode(ocorrencias) t AS o "
+                   "WHERE data_snapshot = (SELECT max(data_snapshot) FROM {bronze.interrupcoes_raw})",
+          severidade="alerta"),
+    Regra("historico_chave_unica", "Cada localidade aparece uma única vez no histórico",
+          "silver.interrupcoes_historico",
+          consulta="SELECT count(*) AS total, count(*) - count(DISTINCT chave_detalhe) AS violadas "
+                   "FROM {silver.interrupcoes_historico}"),
+    Regra("historico_fim_depois_do_inicio", "Interrupção encerrada termina depois de começar",
+          "silver.interrupcoes_historico", "data_fim_estimada < data_inicio",
+          filtro="encerrada"),
+    Regra("historico_em_andamento_igual_estado_atual",
+          "Localidades em andamento no histórico = estado atual da silver",
+          "silver.interrupcoes_historico",
+          consulta="SELECT 1 AS total, CASE WHEN "
+                   "(SELECT count(*) FROM {silver.interrupcoes_historico} WHERE NOT encerrada) = "
+                   "(SELECT count(*) FROM {silver.interrupcoes}) THEN 0 ELSE 1 END AS violadas",
+          severidade="alerta"),
     Regra("quarentena_vazia", "Nenhuma linha do último snapshot foi para a quarentena",
           "silver.interrupcoes_quarentena",
           consulta="SELECT (SELECT count(*) FROM {silver.interrupcoes}) AS total, count(*) AS violadas "
@@ -124,6 +147,13 @@ REGRAS_GOLD = [
           consulta="SELECT 1 AS total, CASE WHEN "
                    "(SELECT coalesce(sum(qtd_consumidores), 0) FROM {gold.eventos}) = "
                    "(SELECT coalesce(sum(qtd_consumidores), 0) FROM {silver.interrupcoes}) "
+                   "THEN 0 ELSE 1 END AS violadas"),
+    Regra("gold_historico_um_por_ocorrencia",
+          "gold.historico_eventos tem 1 linha por id_ocorrencia do histórico da silver",
+          "gold.historico_eventos",
+          consulta="SELECT 1 AS total, CASE WHEN "
+                   "(SELECT count(*) FROM {gold.historico_eventos}) = "
+                   "(SELECT count(DISTINCT id_ocorrencia) FROM {silver.interrupcoes_historico}) "
                    "THEN 0 ELSE 1 END AS violadas"),
     Regra("gold_eventos_um_por_ocorrencia", "gold.eventos tem 1 linha por id_ocorrencia da silver",
           "gold.eventos",

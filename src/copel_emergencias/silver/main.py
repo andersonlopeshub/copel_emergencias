@@ -30,12 +30,17 @@ from copel_emergencias.qualidade import (
     registrar,
 )
 from copel_emergencias.transformacoes import (
+    ATRIBUTOS_HISTORICO,
+    ENCERRAMENTO,
     apenas_ultimo_snapshot,
+    calcular_encerramento,
+    consolidar_por_chave,
     contingencia_limpa,
     equipes_limpas,
     ocorrencias_limpas,
     populacao_limpa,
     separar_quarentena,
+    snapshots_do_lote,
     ultima_versao,
 )
 
@@ -48,7 +53,7 @@ def criar_tabelas(spark, cfg: Config) -> None:
     """Cria as tabelas silver (alvo do MERGE). IF NOT EXISTS: não recria as existentes."""
     spark.sql(f"""
         CREATE TABLE IF NOT EXISTS {cfg.tabela("silver", "interrupcoes")} (
-          chave_detalhe              STRING    COMMENT 'Chave do MERGE: md5 do detalhe (id_ocorrencia se repete por bairro)',
+          chave_detalhe              STRING    COMMENT 'Chave do MERGE: md5 da localidade (ocorrência + distrital + base + município + bairro)',
           id_ocorrencia              STRING    COMMENT 'Identificador da ocorrência (não é único: 1 ocorrência gera 1 linha por bairro)',
           numero_sequencial          STRING,
           distrital                  STRING    COMMENT 'Distrital Copel (região de atendimento, ex.: DNRT = Londrina)',
@@ -62,11 +67,12 @@ def criar_tabelas(spark, cfg: Config) -> None:
           tipo_evento                STRING,
           eh_programada              BOOLEAN,
           faixa_duracao              STRING    COMMENT 'Faixa de duração informada pela Copel (ex.: 6h_12h)',
-          data_inicio                TIMESTAMP COMMENT 'Início da interrupção',
+          data_inicio                TIMESTAMP COMMENT 'Início informado pela Copel nesta coleta (UTC). Atenção: a Copel altera este campo entre coletas',
           previsao_restabelecimento  TIMESTAMP COMMENT 'Previsão de volta da energia (quando informada)',
           status_equipe              STRING    COMMENT 'Andamento do atendimento (Designada, Em deslocamento, Em execução...)',
           tem_nds                    BOOLEAN,
-          qtd_consumidores           BIGINT    COMMENT 'Unidades consumidoras afetadas nesta localidade',
+          qtd_consumidores           BIGINT    COMMENT 'Unidades consumidoras afetadas nesta localidade (soma dos pontos)',
+          qtd_pontos                 BIGINT    COMMENT 'Pontos atingidos na localidade (a API publica 1 linha por ponto)',
           equipe_id                  STRING,
           data_snapshot              TIMESTAMP COMMENT 'Coleta da API em que a linha foi vista por último (UTC)',
           _source_file               STRING    COMMENT 'Arquivo JSON de origem no landing',
@@ -125,6 +131,54 @@ def criar_tabelas(spark, cfg: Config) -> None:
           _ingested_at               TIMESTAMP
         )
         COMMENT 'População e coordenadas dos municípios do Paraná (referência)'
+        {PROPRIEDADES}
+    """)
+
+    spark.sql(f"""
+        CREATE TABLE IF NOT EXISTS {cfg.tabela("silver", "snapshots")} (
+          data_snapshot              TIMESTAMP COMMENT 'Coleta da API (UTC)',
+          qtd_localidades            INT       COMMENT 'Localidades com interrupção em andamento nesta coleta',
+          _ingested_at               TIMESTAMP
+        )
+        COMMENT 'Coletas realizadas na API (base para saber quando cada interrupção sumiu)'
+        {PROPRIEDADES}
+    """)
+
+    spark.sql(f"""
+        CREATE TABLE IF NOT EXISTS {cfg.tabela("silver", "interrupcoes_historico")} (
+          chave_detalhe              STRING    COMMENT 'Localidade atingida por uma ocorrência (chave do MERGE)',
+          id_ocorrencia              STRING,
+          numero_sequencial          STRING,
+          distrital                  STRING,
+          bsc                        STRING,
+          municipio                  STRING,
+          bairro                     STRING,
+          latitude                   DOUBLE,
+          longitude                  DOUBLE,
+          tipo_principal             STRING,
+          tipo_interrupcao           STRING,
+          tipo_evento                STRING,
+          eh_programada              BOOLEAN,
+          faixa_duracao              STRING    COMMENT 'Última faixa de duração publicada pela Copel',
+          data_inicio                TIMESTAMP COMMENT 'Menor início já informado pela Copel (UTC); o campo muda entre coletas',
+          previsao_restabelecimento  TIMESTAMP COMMENT 'Última previsão de volta da energia (UTC)',
+          status_equipe              STRING    COMMENT 'Último andamento do atendimento',
+          tem_nds                    BOOLEAN,
+          qtd_consumidores           BIGINT    COMMENT 'Consumidores afetados na última coleta',
+          qtd_pontos                 BIGINT    COMMENT 'Pontos atingidos na última coleta',
+          equipe_id                  STRING,
+          _source_file               STRING,
+          primeiro_visto             TIMESTAMP COMMENT 'Primeira coleta em que apareceu (UTC)',
+          ultimo_visto               TIMESTAMP COMMENT 'Última coleta em que apareceu (UTC)',
+          max_consumidores           BIGINT    COMMENT 'Maior número de consumidores afetados já visto',
+          encerrada                  BOOLEAN   COMMENT 'true: sumiu da API (energia restabelecida)',
+          data_fim_estimada          TIMESTAMP COMMENT 'Primeira coleta em que já não aparecia (fim real <= este horário)',
+          duracao_h                  DOUBLE    COMMENT 'Menor início informado -> fim estimado (ou última coleta, se em andamento)',
+          duracao_observada_h        DOUBLE    COMMENT 'Primeira coleta -> fim estimado: limite inferior, independe do início da Copel',
+          precisao_fim_min           DOUBLE    COMMENT 'Incerteza do fim, em minutos (intervalo entre coletas)',
+          _ingested_at               TIMESTAMP
+        )
+        COMMENT 'Histórico de todas as interrupções vistas, com duração real estimada (a Copel não publica o fim)'
         {PROPRIEDADES}
     """)
 
@@ -190,9 +244,58 @@ def _historico(cfg: Config, nome: str, limpar, chaves: list[str]):
     return processar
 
 
+def _historico_interrupcoes(cfg: Config):
+    """foreachBatch do histórico: registra as coletas, consolida cada localidade e
+    marca como encerrada a que sumiu da API."""
+    tab_hist = cfg.tabela("silver", "interrupcoes_historico")
+    tab_snaps = cfg.tabela("silver", "snapshots")
+
+    def processar(lote: DataFrame, _batch_id: int) -> None:
+        spark = lote.sparkSession
+        inicio_lote = lote.agg(F.min("data_snapshot").alias("_inicio_lote"))
+        if inicio_lote.first()[0] is None:
+            return
+
+        # 1. Coletas realizadas
+        _merge(spark, tab_snaps, snapshots_do_lote(lote), ["data_snapshot"])
+
+        # 2. Localidades vistas no lote (só linhas válidas: as inválidas já vão para a quarentena)
+        validas, _ = separar_quarentena(ocorrencias_limpas(lote))
+        novos = consolidar_por_chave(validas)
+        mais_recente = F.col("s.ultimo_visto") >= F.col("t.ultimo_visto")
+        atualizar = {c: F.when(mais_recente, F.col(f"s.{c}")).otherwise(F.col(f"t.{c}"))
+                     for c in ATRIBUTOS_HISTORICO}
+        atualizar.update({
+            "data_inicio": F.least("t.data_inicio", "s.data_inicio"),  # menor início já informado
+            "primeiro_visto": F.least("t.primeiro_visto", "s.primeiro_visto"),
+            "ultimo_visto": F.greatest("t.ultimo_visto", "s.ultimo_visto"),
+            "max_consumidores": F.greatest("t.max_consumidores", "s.max_consumidores"),
+            "_ingested_at": F.col("s._ingested_at"),
+        })
+        (DeltaTable.forName(spark, tab_hist).alias("t")
+         .merge(novos.alias("s"), "t.chave_detalhe = s.chave_detalhe")
+         .whenMatchedUpdate(set=atualizar)
+         .whenNotMatchedInsertAll()
+         .execute())
+
+        # 3. Recalcula o encerramento de quem está em andamento ou foi visto neste lote
+        candidatos = (spark.table(tab_hist).crossJoin(F.broadcast(inicio_lote))
+                      .filter((~F.col("encerrada")) | (F.col("ultimo_visto") >= F.col("_inicio_lote")))
+                      .drop("_inicio_lote"))
+        encerramento = calcular_encerramento(candidatos, spark.table(tab_snaps))
+        (DeltaTable.forName(spark, tab_hist).alias("t")
+         .merge(encerramento.alias("s"), "t.chave_detalhe = s.chave_detalhe")
+         .whenMatchedUpdate(set={c: F.col(f"s.{c}") for c in ENCERRAMENTO})
+         .execute())
+        log.info("silver.interrupcoes_historico: coletas consolidadas e encerramentos recalculados")
+
+    return processar
+
+
 def processar(spark, cfg: Config) -> None:
     """Um stream incremental por tabela silver, lendo as tabelas bronze."""
     streams = {
+        "interrupcoes_historico": ("interrupcoes_raw", _historico_interrupcoes(cfg)),
         "interrupcoes": ("interrupcoes_raw",
                          _estado_atual(cfg, "interrupcoes", ocorrencias_limpas, ["chave_detalhe"],
                                        quarentena=True)),

@@ -59,37 +59,68 @@ def _auditoria_silver(df: DataFrame) -> DataFrame:
     return df.withColumn("_ingested_at", F.current_timestamp())
 
 
+# Localidade atingida = ocorrência + distrital + base + município + bairro.
+# data_inicio NÃO entra na chave: a Copel altera esse campo entre coletas (verificado em
+# 11/12/2026: 367 de 848 localidades mudaram de início, mediana de 151 min, até 22h).
+CHAVE_LOCALIDADE = ["id_ocorrencia", "numero_sequencial", "distrital", "bsc", "municipio", "bairro"]
+
+
 def ocorrencias_limpas(bronze: DataFrame) -> DataFrame:
-    """1 linha por localidade atingida (a API repete id_ocorrencia em cada bairro)."""
+    """1 linha por localidade atingida em cada coleta.
+
+    A API publica 1 linha por PONTO atingido: um mesmo bairro pode ter vários pontos,
+    com coordenadas e consumidores próprios. Aqui eles são somados por localidade
+    (qtd_pontos indica quantos eram). Antes disso, linhas repetidas pela própria API
+    (iguais exceto por 1s em data_inicio, falha vista em 11/12/2026 07:49 UTC) são
+    descartadas para não contar consumidores em dobro.
+    """
     o = F.col("o")
-    return _auditoria_silver(
-        bronze.select(F.explode("ocorrencias").alias("o"), "data_snapshot", "_source_file")
-        .select(
-            # Chave estável do detalhe: id_ocorrencia sozinho não é único
-            F.md5(F.concat_ws("||", o.id_ocorrencia, o.numero_sequencial, o.distrital, o.bsc,
-                              o.municipio, o.bairro, o.data_inicio)).alias("chave_detalhe"),
-            o.id_ocorrencia.alias("id_ocorrencia"),
-            o.numero_sequencial.alias("numero_sequencial"),
-            o.distrital.alias("distrital"),
-            o.bsc.alias("bsc"),
-            o.municipio.alias("municipio"),
-            o.bairro.alias("bairro"),
-            o.latitude.alias("latitude"),
-            o.longitude.alias("longitude"),
-            o.tipo_principal.alias("tipo_principal"),
-            o.tipo_interrupcao.alias("tipo_interrupcao"),
-            o.tipo_evento.alias("tipo_evento"),
-            o.eh_programada.alias("eh_programada"),
-            o.faixa_duracao.alias("faixa_duracao"),
-            horario_api_em_utc(o.data_inicio).alias("data_inicio"),
-            horario_api_em_utc(o.previsao_restabelecimento).alias("previsao_restabelecimento"),
-            o.status_equipe.alias("status_equipe"),
-            o.tem_nds.alias("tem_nds"),
-            o.qtd_consumidores.alias("qtd_consumidores"),
-            o.equipe_id.alias("equipe_id"),
-            "data_snapshot",
-            "_source_file",
-        ))
+    pontos = (bronze.select(F.explode("ocorrencias").alias("o"), "data_snapshot", "_source_file")
+              .select(
+                  *[o[c].alias(c) for c in CHAVE_LOCALIDADE],
+                  o.latitude.alias("latitude"),
+                  o.longitude.alias("longitude"),
+                  o.tipo_principal.alias("tipo_principal"),
+                  o.tipo_interrupcao.alias("tipo_interrupcao"),
+                  o.tipo_evento.alias("tipo_evento"),
+                  o.eh_programada.alias("eh_programada"),
+                  o.faixa_duracao.alias("faixa_duracao"),
+                  horario_api_em_utc(o.data_inicio).alias("data_inicio"),
+                  horario_api_em_utc(o.previsao_restabelecimento).alias("previsao_restabelecimento"),
+                  o.status_equipe.alias("status_equipe"),
+                  o.tem_nds.alias("tem_nds"),
+                  o.qtd_consumidores.alias("qtd_consumidores"),
+                  o.equipe_id.alias("equipe_id"),
+                  "data_snapshot",
+                  "_source_file")
+              # Mesmo ponto repetido pela API: tudo igual exceto data_inicio
+              .dropDuplicates(["data_snapshot", *CHAVE_LOCALIDADE, "latitude", "longitude",
+                               "qtd_consumidores", "status_equipe", "equipe_id"]))
+
+    localidades = (pontos.groupBy("data_snapshot", *CHAVE_LOCALIDADE).agg(
+        F.round(F.avg("latitude"), 6).alias("latitude"),       # centróide dos pontos
+        F.round(F.avg("longitude"), 6).alias("longitude"),
+        F.max("tipo_principal").alias("tipo_principal"),
+        F.max("tipo_interrupcao").alias("tipo_interrupcao"),
+        F.max("tipo_evento").alias("tipo_evento"),
+        F.max("eh_programada").alias("eh_programada"),
+        F.min_by("faixa_duracao", "data_inicio").alias("faixa_duracao"),
+        F.min("data_inicio").alias("data_inicio"),
+        F.max("previsao_restabelecimento").alias("previsao_restabelecimento"),
+        F.max("status_equipe").alias("status_equipe"),
+        F.max("tem_nds").alias("tem_nds"),
+        F.sum("qtd_consumidores").alias("qtd_consumidores"),
+        F.count(F.lit(1)).alias("qtd_pontos"),
+        F.max("equipe_id").alias("equipe_id"),
+        F.max("_source_file").alias("_source_file")))
+
+    return _auditoria_silver(localidades.select(
+        F.md5(F.concat_ws("||", *[F.coalesce(F.col(c), F.lit("")) for c in CHAVE_LOCALIDADE]))
+        .alias("chave_detalhe"),
+        *CHAVE_LOCALIDADE,
+        "latitude", "longitude", "tipo_principal", "tipo_interrupcao", "tipo_evento", "eh_programada",
+        "faixa_duracao", "data_inicio", "previsao_restabelecimento", "status_equipe", "tem_nds",
+        "qtd_consumidores", "qtd_pontos", "equipe_id", "data_snapshot", "_source_file"))
 
 
 def regras_quarentena() -> dict[str, Column]:
@@ -108,6 +139,74 @@ def separar_quarentena(df: DataFrame) -> tuple[DataFrame, DataFrame]:
     validas = marcado.filter(F.col("motivo") == "").drop("motivo")
     quarentena = marcado.filter(F.col("motivo") != "")
     return validas, quarentena
+
+
+# --- Histórico das interrupções --------------------------------------------------
+# A API só publica o que está EM ANDAMENTO: quando uma localidade some entre duas
+# coletas, a interrupção terminou nesse intervalo. Com isso o pipeline estima o fim
+# real (que a Copel não publica) com precisão igual ao intervalo entre coletas.
+
+ATRIBUTOS_HISTORICO = [
+    "id_ocorrencia", "numero_sequencial", "distrital", "bsc", "municipio", "bairro", "latitude",
+    "longitude", "tipo_principal", "tipo_interrupcao", "tipo_evento", "eh_programada", "faixa_duracao",
+    "data_inicio", "previsao_restabelecimento", "status_equipe", "tem_nds", "qtd_consumidores",
+    "qtd_pontos", "equipe_id", "_source_file",
+]
+ENCERRAMENTO = ["encerrada", "data_fim_estimada", "duracao_h", "duracao_observada_h", "precisao_fim_min"]
+
+
+def snapshots_do_lote(bronze: DataFrame) -> DataFrame:
+    """1 linha por coleta da API, com quantas localidades estavam em andamento."""
+    return (bronze.groupBy("data_snapshot")
+            .agg(F.max(F.size("ocorrencias")).alias("qtd_localidades"))
+            .withColumn("_ingested_at", F.current_timestamp()))
+
+
+def consolidar_por_chave(detalhe: DataFrame) -> DataFrame:
+    """1 linha por localidade (chave_detalhe): atributos da última vez em que foi vista,
+    primeira/última coleta em que apareceu, maior número de consumidores afetados e o
+    MENOR início já informado pela Copel (o campo muda entre coletas)."""
+    vistas = (detalhe.groupBy("chave_detalhe")
+              .agg(F.min("data_snapshot").alias("primeiro_visto"),
+                   F.max("data_snapshot").alias("ultimo_visto"),
+                   F.max("qtd_consumidores").alias("max_consumidores"),
+                   F.min("data_inicio").alias("_inicio_mais_antigo")))
+    ultima = ultima_versao(detalhe, ["chave_detalhe"]).select("chave_detalhe", *ATRIBUTOS_HISTORICO)
+    return (ultima.join(vistas, "chave_detalhe")
+            .withColumn("data_inicio", F.col("_inicio_mais_antigo"))
+            .drop("_inicio_mais_antigo")
+            .withColumn("encerrada", F.lit(False))
+            .withColumn("data_fim_estimada", F.lit(None).cast("timestamp"))
+            .withColumn("duracao_h", F.lit(None).cast("double"))
+            .withColumn("duracao_observada_h", F.lit(None).cast("double"))
+            .withColumn("precisao_fim_min", F.lit(None).cast("double"))
+            .withColumn("_ingested_at", F.current_timestamp()))
+
+
+def calcular_encerramento(historico: DataFrame, snapshots: DataFrame) -> DataFrame:
+    """Para cada localidade: encerrada se houve coleta DEPOIS da última vez em que apareceu.
+
+    - data_fim_estimada: primeira coleta em que ela já não aparecia (limite superior do fim);
+    - precisao_fim_min: intervalo entre a última coleta em que apareceu e essa coleta;
+    - duracao_h: início informado pela Copel -> fim estimado (ou última coleta, se em andamento);
+    - duracao_observada_h: primeira coleta em que apareceu -> fim estimado. Não depende do
+      campo de início da Copel; é um limite inferior (subestima o que começou antes da
+      primeira coleta do pipeline).
+    """
+    proximas = snapshots.select(
+        F.col("data_snapshot").alias("ultimo_visto"),
+        F.lead("data_snapshot").over(Window.orderBy("data_snapshot")).alias("_proxima"))
+    segundos = lambda fim, ini: F.unix_timestamp(fim) - F.unix_timestamp(ini)  # noqa: E731
+    fim = F.coalesce("_proxima", "ultimo_visto")
+    return (historico.select("chave_detalhe", "data_inicio", "primeiro_visto", "ultimo_visto")
+            .join(proximas, "ultimo_visto", "left")
+            .select(
+                "chave_detalhe",
+                F.col("_proxima").isNotNull().alias("encerrada"),
+                F.col("_proxima").alias("data_fim_estimada"),
+                F.round(segundos(fim, "data_inicio") / 3600.0, 2).alias("duracao_h"),
+                F.round(segundos(fim, "primeiro_visto") / 3600.0, 2).alias("duracao_observada_h"),
+                F.round(segundos("_proxima", "ultimo_visto") / 60.0, 1).alias("precisao_fim_min")))
 
 
 def equipes_limpas(bronze: DataFrame) -> DataFrame:

@@ -150,6 +150,74 @@ def criar_resumo_municipio(spark, catalog):
     log.info(f"{catalog}.gold.resumo_municipio recriada.")
 
 
+def criar_historico_eventos(spark, catalog):
+    """1 linha por ocorrência já vista (em andamento ou encerrada), com a duração real.
+    Uma ocorrência só está encerrada quando todas as suas localidades voltaram."""
+    spark.sql(f"""
+        CREATE OR REPLACE TABLE {catalog}.gold.historico_eventos
+        COMMENT 'Histórico de ocorrências com duração real estimada (fim = coleta em que sumiu da API)'
+        AS
+        WITH por_ocorrencia AS (
+          SELECT id_ocorrencia,
+                 min(distrital)                          AS distrital,
+                 array_sort(collect_set(municipio))      AS municipios,
+                 array_sort(collect_set(bairro))         AS bairros,
+                 count(*)                                AS localidades,
+                 sum(max_consumidores)                   AS consumidores_afetados,
+                 min(tipo_principal)                     AS tipo_principal,
+                 bool_or(eh_programada)                  AS eh_programada,
+                 min(data_inicio)                        AS data_inicio,
+                 min(primeiro_visto)                     AS primeiro_visto,
+                 max(ultimo_visto)                       AS ultimo_visto,
+                 bool_and(encerrada)                     AS encerrada,
+                 max(data_fim_estimada)                  AS ultimo_fim_localidade,
+                 max(precisao_fim_min)                   AS precisao_fim_min
+          FROM {catalog}.silver.interrupcoes_historico
+          GROUP BY id_ocorrencia
+        )
+        SELECT id_ocorrencia, distrital, municipios, bairros, localidades, consumidores_afetados,
+               tipo_principal, eh_programada,
+               data_inicio,
+               from_utc_timestamp(data_inicio, 'America/Sao_Paulo')           AS data_inicio_brasilia,
+               primeiro_visto, ultimo_visto, encerrada,
+               CASE WHEN encerrada THEN ultimo_fim_localidade END             AS data_fim_estimada,
+               -- Duração pelo menor início informado pela Copel (o campo muda entre coletas)
+               round((unix_timestamp(CASE WHEN encerrada THEN ultimo_fim_localidade ELSE ultimo_visto END)
+                      - unix_timestamp(data_inicio)) / 3600.0, 2)            AS duracao_h,
+               -- Duração observada pelo pipeline: limite inferior, independe do início da Copel
+               round((unix_timestamp(CASE WHEN encerrada THEN ultimo_fim_localidade ELSE ultimo_visto END)
+                      - unix_timestamp(primeiro_visto)) / 3600.0, 2)         AS duracao_observada_h,
+               CASE WHEN encerrada THEN precisao_fim_min END                  AS precisao_fim_min
+        FROM por_ocorrencia
+    """)
+    log.info(f"{catalog}.gold.historico_eventos recriada.")
+
+
+def criar_indicadores_diarios(spark, catalog):
+    """Indicadores por dia de início (horário de Brasília) e distrital.
+    A duração média usa só eventos encerrados com fim conhecido em até 30 min."""
+    spark.sql(f"""
+        CREATE OR REPLACE TABLE {catalog}.gold.indicadores_diarios
+        COMMENT 'Eventos, consumidores e duração real por dia de início (Brasília) e distrital'
+        AS
+        SELECT to_date(data_inicio_brasilia)                                         AS dia,
+               distrital,
+               count(*)                                                              AS eventos,
+               count_if(encerrada)                                                   AS eventos_encerrados,
+               count_if(NOT encerrada)                                               AS eventos_em_andamento,
+               sum(consumidores_afetados)                                            AS consumidores_afetados,
+               round(avg(CASE WHEN encerrada AND precisao_fim_min <= 30 THEN duracao_h END), 2) AS duracao_media_h,
+               round(percentile_approx(CASE WHEN encerrada AND precisao_fim_min <= 30 THEN duracao_h END, 0.9), 2)
+                                                                                     AS duracao_p90_h,
+               round(avg(CASE WHEN encerrada AND precisao_fim_min <= 30 THEN duracao_observada_h END), 2)
+                                                                                     AS duracao_observada_media_h,
+               count_if(duracao_h > 24)                                              AS eventos_acima_24h
+        FROM {catalog}.gold.historico_eventos
+        GROUP BY to_date(data_inicio_brasilia), distrital
+    """)
+    log.info(f"{catalog}.gold.indicadores_diarios recriada.")
+
+
 def verificar(spark, catalog):
     """A gold fecha com a silver no mesmo snapshot?
     Esperado: eventos = ids distintos da silver; consumidores iguais em todas as visões.
@@ -178,6 +246,8 @@ def main(argv=None):
     criar_eventos(spark, cfg.catalog)
     criar_resumo_distrital(spark, cfg.catalog)
     criar_resumo_municipio(spark, cfg.catalog)
+    criar_historico_eventos(spark, cfg.catalog)
+    criar_indicadores_diarios(spark, cfg.catalog)
     verificar(spark, cfg.catalog)
 
     resultados = avaliar(spark, REGRAS_GOLD, cfg.nome_completo)
