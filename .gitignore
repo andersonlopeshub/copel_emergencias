@@ -1,5 +1,35 @@
+# Databricks: estado local do bundle e configuração de autenticação (host + token)
 .databricks/
+.databrickscfg
+.databricks.env
+
+# Segredos: chaves, tokens de API e senhas
+.env
+.env.*
+!.env.example
+*.env
+secrets/
+secret*.json
+secrets.*
+credentials*
+*credential*.json
+*token*.txt
+*token*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+id_ed25519*
+.netrc
+.pypirc
+
+# Python
 .venv/
+venv/
 __pycache__/
 *.pyc
+
+# Notebooks
 .ipynb_checkpoints/

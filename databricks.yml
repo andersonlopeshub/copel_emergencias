@@ -2,8 +2,13 @@
 # Pipeline medallion das interrupções de energia da Copel (Paraná):
 #   bronze (API -> landing -> *_raw + eventos) -> silver (Auto Loader + MERGE) -> gold (agregações)
 #
+# Segurança: o host do workspace, tokens e senhas NÃO ficam neste repositório.
+# A CLI lê a autenticação de fora do repo, de um destes lugares:
+#   - perfil em ~/.databrickscfg, criado por:  databricks auth login --host <url-do-workspace>
+#     (use com -p <perfil> ou DATABRICKS_CONFIG_PROFILE=<perfil>)
+#   - variáveis de ambiente DATABRICKS_HOST e DATABRICKS_TOKEN (ex.: em CI, via secrets)
+#
 # Uso:
-#   databricks auth login --host https://<seu-workspace>.cloud.databricks.com
 #   databricks bundle validate
 #   databricks bundle deploy  -t dev
 #   databricks bundle run copel_emergencias -t dev
@@ -21,17 +26,16 @@ variables:
 
 targets:
   dev:
-    # Modo desenvolvimento: prefixa o nome do job com [dev <usuário>] e pausa o agendamento
+    # Modo desenvolvimento: prefixa o nome do job com [dev <usuário>], pausa o agendamento
+    # e implanta na pasta pessoal do usuário (visível só para ele)
     mode: development
     default: true
-    # workspace:
-    #   host: https://<seu-workspace>.cloud.databricks.com
 
   prod:
     mode: production
     workspace:
-      # host: https://<seu-workspace>.cloud.databricks.com
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    # Acesso restrito: só quem fez o deploy gerencia e vê o job
     permissions:
       - user_name: ${workspace.current_user.userName}
         level: CAN_MANAGE
