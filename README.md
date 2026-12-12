@@ -73,6 +73,69 @@ armazenamento. Cada coleta completa ocupa cerca de 650 KB, ou cerca de 60 MB por
 
 ## 3. Arquitetura
 
+### Fluxograma: da API até a gold
+
+```mermaid
+flowchart TD
+    subgraph API["API pública da Copel"]
+        A1["mapa_poligonos_data<br/>ocorrências e equipes"]
+        A2["contingencia_copel<br/>estágio de contingência"]
+        A3["validador_populacao<br/>população, 1 vez por dia"]
+    end
+
+    subgraph LANDING["Landing (volume)"]
+        L["JSON original de cada coleta<br/>fonte= / ano= / mes= / dia= / snapshot=.json"]
+    end
+
+    subgraph BRONZE["Bronze: dado bruto, só acréscimo"]
+        B1["interrupcoes_raw"]
+        B2["contingencia_raw"]
+        B3["populacao_raw"]
+    end
+
+    subgraph SILVER["Silver: limpa, tipada e deduplicada"]
+        S1["interrupcoes<br/>estado atual"]
+        S2["equipes<br/>estado atual"]
+        S4["snapshots<br/>coletas realizadas"]
+        S3["interrupcoes_historico<br/>duração real"]
+        SQ["interrupcoes_quarentena<br/>linhas rejeitadas"]
+        S5["contingencia<br/>histórico"]
+        S6["populacao<br/>referência"]
+    end
+
+    subgraph GOLD["Gold: pronta para consumo"]
+        G1["eventos<br/>ocorrências em andamento"]
+        G2["resumo_distrital"]
+        G3["resumo_municipio"]
+        G4["historico_eventos<br/>duração real por ocorrência"]
+        G5["indicadores_diarios"]
+    end
+
+    A1 & A2 & A3 -->|"a cada 15 min: novas tentativas,<br/>validação do contrato, escrita atômica"| L
+    L -->|"Auto Loader com schema explícito<br/>(só arquivos novos)"| B1 & B2 & B3
+    B1 -->|"limpeza + MERGE"| S1 & S2 & S3 & S4
+    B1 -.->|"linhas inválidas"| SQ
+    B2 -->|"MERGE"| S5
+    B3 -->|"MERGE"| S6
+    S4 -.->|"coleta seguinte = fim estimado"| S3
+    S1 --> G1
+    G1 --> G2
+    S2 --> G2
+    S1 --> G3
+    S6 --> G3
+    S3 --> G4
+    G4 --> G5
+```
+
+As setas contínuas são o fluxo dos dados. As tracejadas mostram as linhas inválidas
+desviadas para a quarentena e o uso das coletas para estimar quando cada interrupção
+terminou (veja a [seção 6](#6-como-a-duração-real-é-calculada)).
+
+### Visão geral em texto
+
+A mesma arquitetura, com o monitoramento e o consumo, para quando o visualizador não
+desenhar o Mermaid:
+
 ```
  API pública da Copel (3 fontes JSON)
         │  a cada 15 min: novas tentativas, timeout e validação do contrato
