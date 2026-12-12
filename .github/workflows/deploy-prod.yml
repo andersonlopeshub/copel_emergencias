@@ -33,11 +33,11 @@ jobs:
       BUNDLE_VAR_service_principal: ${{ secrets.DATABRICKS_CLIENT_ID }}
       BUNDLE_VAR_email_alertas: ${{ secrets.EMAIL_ALERTAS }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: databricks/setup-cli@main
 
-      - uses: astral-sh/setup-uv@v5   # o bundle constrói o wheel com uv
+      - uses: astral-sh/setup-uv@v10.4.2   # o bundle constrói o wheel com uv
 
       - name: databricks bundle deploy
         run: databricks bundle deploy -t prod
