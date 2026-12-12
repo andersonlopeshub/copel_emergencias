@@ -1,0 +1,86 @@
+# Databricks Asset Bundle do projeto copel_emergencias.
+# Pipeline medallion das interrupções de energia da Copel (Paraná):
+#   bronze (API -> landing -> *_raw) -> silver (limpeza + MERGE) -> gold (agregações)
+#
+# Segurança: o host do workspace, tokens e senhas NÃO ficam neste repositório.
+# A CLI lê a autenticação de fora do repo, de um destes lugares:
+#   - perfil em ~/.databrickscfg, criado por:  databricks auth login --host <url-do-workspace>
+#     (use com -p <perfil> ou DATABRICKS_CONFIG_PROFILE=<perfil>)
+#   - variáveis de ambiente DATABRICKS_HOST + DATABRICKS_CLIENT_ID/SECRET (CI, via secrets)
+#
+# Uso:
+#   databricks bundle validate
+#   databricks bundle deploy  -t dev
+#   databricks bundle run copel_emergencias -t dev
+
+bundle:
+  name: copel_emergencias
+
+include:
+  - resources/*.yml
+
+# Pacote Python (wheel) com o código das camadas; construído a cada deploy
+artifacts:
+  copel_emergencias:
+    type: whl
+    build: uv build --wheel
+    path: .
+    # Versão única por deploy: o serverless reinstala o wheel sempre que o código muda
+    dynamic_version: true
+
+sync:
+  exclude:
+    # Notebooks originais de exploração: referência histórica, não fazem parte do pipeline
+    - notebooks/exploracao/**
+
+variables:
+  catalog:
+    description: Catálogo do Unity Catalog com os schemas bronze, silver e gold
+  email_alertas:
+    # Sem valor padrão de propósito: e-mail pessoal não fica no repositório.
+    # dev: usa o e-mail de quem faz o deploy. prod: defina BUNDLE_VAR_email_alertas
+    # (variável de ambiente local ou secret do GitHub Actions).
+    description: E-mail que recebe alertas de falha e de execução lenta do job
+  warehouse_id:
+    description: SQL warehouse usado pelos alertas e pelo dashboard (procurado pelo nome)
+    lookup:
+      warehouse: Serverless Starter Warehouse
+  pausa_alertas:
+    description: PAUSED no dev (os dados de dev não são atualizados de forma contínua)
+    default: UNPAUSED
+  service_principal:
+    # Application ID da service principal que executa o job em produção.
+    # Definido por BUNDLE_VAR_service_principal (secret/variável do GitHub Actions).
+    description: Application ID da service principal de produção
+    default: ""
+
+targets:
+  dev:
+    # Modo desenvolvimento: prefixa o nome do job com [dev <usuário>], pausa o agendamento
+    # e implanta na pasta pessoal do usuário (visível só para ele)
+    mode: development
+    default: true
+    variables:
+      # Catálogo próprio do dev: testes nunca alteram os dados de produção
+      catalog: copel_dev
+      email_alertas: ${workspace.current_user.userName}
+      pausa_alertas: PAUSED
+
+  prod:
+    # Produção: implantada só pelo GitHub Actions (deploy-prod.yml) ao entrar na main,
+    # autenticado como a service principal. Ver docs/cicd.md.
+    mode: production
+    variables:
+      catalog: copel
+    # O job roda com a service principal, não com uma conta pessoal: não para se
+    # alguém trocar a senha ou sair do projeto
+    run_as:
+      service_principal_name: ${var.service_principal}
+    workspace:
+      root_path: /Workspace/Users/${var.service_principal}/.bundle/${bundle.name}/${bundle.target}
+    # Acesso restrito: a service principal gerencia; administradores do workspace acompanham
+    permissions:
+      - service_principal_name: ${var.service_principal}
+        level: CAN_MANAGE
+      - group_name: admins
+        level: CAN_MANAGE

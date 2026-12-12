@@ -1,0 +1,48 @@
+[project]
+name = "copel_emergencias"
+version = "0.2.0"
+description = "Pipeline medallion das interrupções de energia da Copel (Paraná) no Databricks"
+readme = "README.md"
+requires-python = ">=3.11"
+# pyspark e delta já vêm no ambiente serverless do Databricks: não entram como dependência de runtime
+dependencies = [
+    "requests>=2.31",
+]
+
+# Pontos de entrada usados pelas tarefas python_wheel_task do job
+[project.scripts]
+bronze = "copel_emergencias.bronze.main:main"
+silver = "copel_emergencias.silver.main:main"
+gold = "copel_emergencias.gold.main:main"
+manutencao = "copel_emergencias.manutencao.main:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pyspark>=3.5,<3.6",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/copel_emergencias"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests"]
+# Notebooks usam globais do Databricks (spark, display, dbutils) e células %sql
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# Consultas SQL embutidas ficam mais legíveis sem quebra forçada de linha
+ignore = ["E501"]

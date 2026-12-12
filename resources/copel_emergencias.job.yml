@@ -1,0 +1,82 @@
+# Job do pipeline COPEL: bronze -> silver -> gold, em compute serverless.
+resources:
+  jobs:
+    copel_emergencias:
+      name: copel_emergencias
+      description: Ingestão das interrupções de energia da Copel (Paraná) nas camadas bronze, silver e gold.
+
+      # Coleta um snapshot da API a cada 15 minutos (pausado automaticamente no target dev)
+      schedule:
+        quartz_cron_expression: "0 0/15 * * * ?"
+        timezone_id: America/Sao_Paulo
+        pause_status: UNPAUSED
+
+      # Uma execução por vez; se a anterior ainda estiver rodando, a nova é pulada (sem fila acumulando)
+      max_concurrent_runs: 1
+      queue:
+        enabled: false
+
+      # Limite de tempo da execução inteira e aviso quando passar do normal (~2 min)
+      timeout_seconds: 1800
+      health:
+        rules:
+          - metric: RUN_DURATION_SECONDS
+            op: GREATER_THAN
+            value: 600
+
+      # Alertas por e-mail: falha ou execução lenta
+      email_notifications:
+        on_failure:
+          - ${var.email_alertas}
+        on_duration_warning_threshold_exceeded:
+          - ${var.email_alertas}
+      notification_settings:
+        no_alert_for_skipped_runs: true
+        no_alert_for_canceled_runs: true
+
+      tasks:
+        - task_key: bronze
+          environment_key: default
+          python_wheel_task:
+            package_name: copel_emergencias
+            entry_point: bronze
+            parameters: ["--catalog", "${var.catalog}"]
+          # Falhas temporárias (rede, API) são retentadas antes de alertar
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          retry_on_timeout: true
+          timeout_seconds: 600
+
+        - task_key: silver
+          depends_on:
+            - task_key: bronze
+          environment_key: default
+          python_wheel_task:
+            package_name: copel_emergencias
+            entry_point: silver
+            parameters: ["--catalog", "${var.catalog}"]
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          retry_on_timeout: true
+          timeout_seconds: 900
+
+        - task_key: gold
+          depends_on:
+            - task_key: silver
+          environment_key: default
+          python_wheel_task:
+            package_name: copel_emergencias
+            entry_point: gold
+            parameters: ["--catalog", "${var.catalog}"]
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          retry_on_timeout: true
+          timeout_seconds: 600
+
+      environments:
+        - environment_key: default
+          spec:
+            # Mesma versão de ambiente serverless usada pelos notebooks originais
+            environment_version: "6"
+            dependencies:
+              - ../dist/*.whl
