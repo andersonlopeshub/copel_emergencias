@@ -39,8 +39,16 @@ jobs:
 
       - uses: astral-sh/setup-uv@v10.4.2   # o bundle constrói o wheel com uv
 
+      # Secrets, autenticação, warehouse e catálogo: cada falta vira um erro com o que fazer
+      - name: Conferir pré-requisitos
+        run: bash .github/scripts/conferir_prod.sh
+
+      # rodar.sh repete a mensagem de erro no resumo da execução, se o comando falhar
+      - name: databricks bundle validate
+        run: bash .github/scripts/rodar.sh "databricks bundle validate" databricks bundle validate -t prod
+
       - name: databricks bundle deploy
-        run: databricks bundle deploy -t prod
+        run: bash .github/scripts/rodar.sh "databricks bundle deploy" databricks bundle deploy -t prod
 
       - name: Resumo do deploy
         run: databricks bundle summary -t prod >> "$GITHUB_STEP_SUMMARY"

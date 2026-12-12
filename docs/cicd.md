@@ -82,6 +82,23 @@ Com isso, nada entra na `main` sem PR e testes passando.
    Na primeira execução, as tabelas antigas do catálogo `copel` são preservadas como
    `*_v1_backup` e as novas são reconstruídas a partir do landing (todos os snapshots).
 
+## Quando o deploy falha
+
+Antes de implantar, o workflow **Deploy prod** roda `.github/scripts/conferir_prod.sh`, que
+confere os pré-requisitos. Cada problema aparece em **Annotations**, no resumo da execução,
+já com o que fazer. Nada é implantado enquanto houver problema.
+
+| Anotação | O que fazer |
+| --- | --- |
+| `Secret ausente: <nome>` | Crie o secret em **Repository secrets** (passo 3). Um secret criado só dentro do ambiente `production` não é visto pelo CI, que então pula o `bundle validate`. |
+| `Autenticação no Databricks falhou` | Confira a URL em `DATABRICKS_HOST` (com `https://`) e gere um novo secret da service principal (passo 2). |
+| `Warehouse inacessível` | Dê **Can use** no SQL warehouse à service principal (passo 1). |
+| `Sem acesso ao catálogo copel` | Rode os `GRANT` do passo 1. |
+| `databricks bundle validate falhou` / `databricks bundle deploy falhou` | A anotação traz as linhas de erro do comando. |
+
+Depois de corrigir, rode de novo em **Actions → Deploy prod → Run workflow** (branch
+`main`). Não é preciso abrir outro PR.
+
 ## Custos
 
 O job roda em compute serverless a cada 15 minutos (96 execuções/dia, ~2 min cada).
